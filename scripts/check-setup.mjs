@@ -52,6 +52,148 @@ function run(command, args) {
 
 const envFile = parseEnv(read(".env"));
 const appJson = readJson("apps/mobile/app.json");
+
+function setting(name) {
+  return process.env[name]?.trim() || envFile.get(name) || "";
+}
+
+/** Same "provider/model" split as apps/server/src/engine/tanstack-agent.ts. */
+function providerOf(spec) {
+  return (/^([^/:]*)[/:](.*)$/.exec(spec.trim()) ?? [])[1]?.toLowerCase() ?? "";
+}
+
+/** The endpoint the server would call for this model, including base URL overrides. */
+function endpointOf(spec) {
+  switch (providerOf(spec)) {
+    case "openai":
+      return setting("OPENAI_BASE_URL") || "https://api.openai.com/v1";
+    case "anthropic":
+      return setting("ANTHROPIC_BASE_URL").replace(/\/v1\/?$/, "") || "https://api.anthropic.com";
+    case "google":
+    case "gemini":
+    case "google-gemini":
+      return `${
+        setting("GOOGLE_GENERATIVE_AI_BASE_URL").replace(/\/v1beta\/?$/, "") ||
+        "https://generativelanguage.googleapis.com"
+      }/v1beta`;
+    default:
+      return "";
+  }
+}
+
+const keyNameOf = (provider) =>
+  provider === "anthropic"
+    ? "ANTHROPIC_API_KEY"
+    : provider === "openai"
+      ? "OPENAI_API_KEY"
+      : "GOOGLE_API_KEY";
+
+// One minimal message is the only way to know the endpoint answers for this key and model.
+// Free models charge nothing for it; a paid key spends a handful of tokens.
+async function probeModel() {
+  const mode = setting("WORKSPACE_MODE") || "sample";
+  const backend = (
+    setting("AGENT_BACKEND") || (mode === "live" ? "model" : "sample")
+  ).toLowerCase();
+  if (backend === "agui")
+    return {
+      state: "optional",
+      note: setting("AGENT_URL") ? "external agent" : "AGENT_URL not set",
+      detail: setting("AGENT_URL"),
+      fix: "set AGENT_URL to the hosted agent endpoint",
+    };
+  if (backend === "sample")
+    return {
+      state: "scripted",
+      note: "scripted replies",
+      fix: "set AGENT_BACKEND=model and a model to get real answers; `pnpm model:local` or `pnpm model:hosted`",
+    };
+
+  const spec = setting("MODEL");
+  if (!spec)
+    return {
+      state: "missing",
+      note: "not set",
+      fix: "set MODEL=openai/<model-id>, then `pnpm model:hosted` for a free one",
+    };
+  const provider = providerOf(spec);
+  const endpoint = endpointOf(spec);
+  const key = setting(keyNameOf(provider));
+  if (!endpoint)
+    return {
+      state: "missing",
+      note: "unknown provider",
+      detail: `MODEL=${spec}`,
+      fix: 'use "openai/", "anthropic/" or "google/" in front of the model ID',
+    };
+  if (!key)
+    return {
+      state: "missing",
+      note: `${keyNameOf(provider)} missing`,
+      detail: `MODEL=${spec}`,
+      fix: "`pnpm model:local` (free, this machine) or `pnpm model:hosted` (free, hosted)",
+    };
+
+  const id = spec.slice(spec.indexOf("/") + 1) || spec.slice(spec.indexOf(":") + 1);
+  const headers = { "content-type": "application/json" };
+  let url;
+  let body;
+  if (provider === "openai") {
+    url = `${endpoint}/chat/completions`;
+    headers.authorization = `Bearer ${key}`;
+    body = { model: id, messages: [{ role: "user", content: "hi" }], max_tokens: 1 };
+  } else if (provider === "anthropic") {
+    url = `${endpoint}/v1/messages`;
+    headers["x-api-key"] = key;
+    headers["anthropic-version"] = "2023-06-01";
+    body = { model: id, max_tokens: 1, messages: [{ role: "user", content: "hi" }] };
+  } else {
+    url = `${endpoint}/models/${encodeURIComponent(id)}:generateContent?key=${encodeURIComponent(key)}`;
+    body = {
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+      generationConfig: { maxOutputTokens: 1 },
+    };
+  }
+
+  const local = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(:|\/|$)/i.test(endpoint);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (error) {
+    return {
+      state: "unreachable",
+      note: "not answering",
+      detail: `${endpoint}${error?.cause?.code ? ` (${error.cause.code})` : ""}`,
+      fix: local
+        ? "start it with `pnpm model:local`, or switch to `pnpm model:hosted`"
+        : `check the connection to ${new URL(endpoint).host} and the base URL`,
+    };
+  }
+  if (response.status === 401 || response.status === 403)
+    return {
+      state: "rejected",
+      note: `key rejected (${response.status})`,
+      detail: `MODEL=${spec}`,
+      fix: `check ${keyNameOf(provider)} for this endpoint`,
+    };
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    return {
+      state: "rejected",
+      note: `error ${response.status}`,
+      detail: text.slice(0, 160).replace(/\s+/g, " "),
+      fix: `check MODEL=${spec} and the provider dashboard`,
+    };
+  }
+  return { state: "ready", note: "answering", detail: `${spec} at ${endpoint}` };
+}
+
+const model = await probeModel();
 const easJson = readJson("apps/mobile/eas.json");
 const projectId = appJson?.expo?.extra?.eas?.projectId;
 const hasProductionProfile = Boolean(easJson?.build?.production);
@@ -116,6 +258,20 @@ sections.push({
   ],
 });
 
+sections.push({
+  title: "Chat model",
+  intro: "Answers in the conversation come from this endpoint.",
+  items: [
+    {
+      name: "endpoint",
+      state: model.state,
+      note: model.note,
+      detail: model.detail,
+      fix: model.fix,
+    },
+  ],
+});
+
 if (!localOnly) {
   sections.push({
     title: "Store builds on GitHub Actions",
@@ -167,6 +323,9 @@ const glyph = {
   missing: "\u2718",
   optional: "\u00b7",
   unknown: "?",
+  scripted: "\u00b7",
+  unreachable: "\u2718",
+  rejected: "\u2718",
 };
 const note = {
   ready: "set",
@@ -181,9 +340,11 @@ for (const section of sections) {
   console.log(`\n${section.title}`);
   console.log(`  ${section.intro}`);
   for (const item of section.items) {
-    if (item.state === "missing") missing += 1;
-    console.log(`  ${glyph[item.state]} ${item.name.padEnd(34)} ${note[item.state]}`);
-    if (item.state !== "ready") console.log(`      ${item.fix}`);
+    if (item.state === "missing" || item.state === "unreachable" || item.state === "rejected")
+      missing += 1;
+    console.log(`  ${glyph[item.state]} ${item.name.padEnd(34)} ${item.note ?? note[item.state]}`);
+    if (item.detail) console.log(`      ${item.detail}`);
+    if (item.state !== "ready" && item.fix) console.log(`      ${item.fix}`);
   }
 }
 

@@ -256,7 +256,7 @@ The Docker computer and Google mail or calendar need the setup in the sections b
 
 Copy the commented settings in [.env.example](.env.example) into your private `.env`:
 
-1. Set `AGENT_BACKEND=model`, `MODEL=provider/model-id`, and the matching provider key. CopilotKit supports the configured OpenAI, Anthropic or Google provider. Fictional data can still be used with a real model. Provider keys stay on the server. For a free model that needs no account, see [Run a model on this machine](#run-a-model-on-this-machine).
+1. Set `AGENT_BACKEND=model`, `MODEL=provider/model-id`, and the matching provider key. CopilotKit supports the configured OpenAI, Anthropic or Google provider. Fictional data can still be used with a real model. Provider keys stay on the server. For a free model, see [Run a model on this machine](#run-a-model-on-this-machine) or [Run on a free hosted model](#run-on-a-free-hosted-model).
 2. Create or select a CopilotKit Intelligence project with `npx copilotkit@latest login` and `npx copilotkit@latest project select`. Keep the generated `CPK_INTELLIGENCE_API_KEY` on the server.
 3. For personal mail/calendar, set `WORKSPACE_MODE=live`, the generated `CPK_INTELLIGENCE_API_KEY`, a random `MYMUSE_ACCESS_KEY` of at least 24 characters, and `TOKEN_ENCRYPTION_KEY` containing 32 random bytes encoded as base64. Restart the API.
 4. Configure a Google OAuth web client with Gmail and Calendar APIs enabled. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; register `${PUBLIC_API_URL}/api/google/callback` as its redirect URI. Configure consent/test-user access in your Google project.
@@ -276,6 +276,29 @@ pnpm dev                       # restart the API to pick up the new .env
 The script uses [Ollama](https://ollama.com/download) and downloads `qwen2.5:1.5b` by default; pass `--model qwen2.5:7b` (or any model you have downloaded) for better answers if your machine has the memory. Without `--write-env` it only checks the setup and prints the values to add. Any OpenAI-compatible local server works too — LM Studio on port 1234, llama.cpp, vLLM — by setting `OPENAI_BASE_URL`, `OPENAI_CHAT_COMPLETIONS=true` and any non-empty `OPENAI_API_KEY`.
 
 Sizing: the MyMuse system prompt is long, so replies cost a few thousand prompt tokens before the first word. A 1.5B model on two CPU cores takes a couple of minutes per reply; on a normal laptop expect seconds. Below roughly 3B parameters answers get noticeably shallow. Local models do not get tool calls as reliably as hosted providers, so delegated tasks and Google work may be worse than with a paid model.
+
+### Run on a free hosted model
+
+A server, a phone or a deployed instance cannot reach `127.0.0.1`, so the local model only works on the machine it runs on. For everywhere else, point the app at a free hosted model. Both options below need a key, but the free tiers need no payment method.
+
+```sh
+pnpm model:hosted --provider openrouter --key sk-or-...   # free ":free" models
+pnpm model:hosted --provider google --key AIza...         # Gemini free tier
+```
+
+The script checks the key, picks a model that is currently free, sends it one test message, and prints the variables to set; add `--write-env` to write them to `.env`. Free keys: [OpenRouter](https://openrouter.ai/settings/keys) or [Google AI Studio](https://aistudio.google.com/apikey).
+
+For a deployed instance, set the same variables on the host instead of in `.env`, for example on Render under **Environment**:
+
+| Variable | Value |
+| --- | --- |
+| `AGENT_BACKEND` | `model` |
+| `MODEL` | `openai/google/gemma-4-31b-it:free` (OpenRouter) or `google/<model>` (Gemini) |
+| `OPENAI_API_KEY` | the OpenRouter key, server-side only |
+| `OPENAI_BASE_URL` | `https://openrouter.ai/api/v1` |
+| `OPENAI_CHAT_COMPLETIONS` | `true` |
+
+Gemini needs `GOOGLE_API_KEY` and no base URL. Free tiers are rate limited per day and their model IDs change: `pnpm model:hosted` always picks one that is free right now. `pnpm check:setup` sends one minimal request and reports whether the configured endpoint actually answers.
 
 ## Public web search
 

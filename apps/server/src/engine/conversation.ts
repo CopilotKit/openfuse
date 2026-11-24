@@ -18,6 +18,7 @@ import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
 import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
+import { explainModelFailures } from "./model-endpoint.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
 
@@ -378,8 +379,9 @@ export class ConversationAgent extends AbstractAgent {
         },
       }),
     ];
+    const model = this.config.model ?? "openai/unconfigured";
     const agent = tanstackAgent({
-      model: this.config.model ?? "openai/unconfigured",
+      model,
       // Desktop work takes one step per click or key, each checked on a screenshot.
       maxSteps: this.config.computerProvider === "e2b-desktop" ? 16 : 6,
       stepLimitNote:
@@ -404,9 +406,10 @@ export class ConversationAgent extends AbstractAgent {
     });
     return this.expireOnUserTurn(
       new Observable((subscriber) => {
-        const subscription = agent
-          .run({ ...input, tools: input.tools.filter((t) => t.name === "open_workspace") })
-          .subscribe(subscriber);
+        const subscription = explainModelFailures(
+          agent.run({ ...input, tools: input.tools.filter((t) => t.name === "open_workspace") }),
+          model,
+        ).subscribe(subscriber);
         return () => {
           browserAbort.abort();
           agent.abortRun();
