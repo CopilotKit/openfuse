@@ -1365,6 +1365,20 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
                 label="Rich Threads"
                 value={w.runtime.richThreads ? "CopilotKit Intelligence" : "Not connected"}
               />
+              <SettingsLine
+                label="Model"
+                value={
+                  w.runtime.modelState === "ready"
+                    ? "Model answering"
+                    : w.runtime.modelState === "unreachable"
+                      ? "Model unreachable"
+                      : w.runtime.modelState === "rejected"
+                        ? "Model key rejected"
+                        : w.runtime.modelState === "missing"
+                          ? "Model not configured"
+                          : `Model ${w.runtime.modelState || "?"}`
+                }
+              />
               <Button
                 small
                 icon={ArrowDownToLine}

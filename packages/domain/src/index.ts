@@ -199,8 +199,19 @@ export interface Workspace {
     configured: boolean;
     openbotConfigured: boolean;
     richThreads?: boolean;
+    modelState?: ModelProbeState;
+    modelEndpoint?: string;
+    modelMessage?: string;
   };
 }
+
+export type ModelProbeState =
+  | "ready"
+  | "unreachable"
+  | "rejected"
+  | "missing"
+  | "scripted"
+  | "optional";
 
 /** Provider-independent boundary: OpenBot/AG-UI runs never dictate presentation. */
 export interface ExecutionBackend {

@@ -16,12 +16,26 @@ import type { ActionService } from "./actions.ts";
 import { agentConfigured } from "./agent.ts";
 import type { Config } from "./config.ts";
 import type { Store } from "./db.ts";
+import { type ModelProbeResult, probeModelEndpoint } from "./engine/model-endpoint.ts";
 import { AppError } from "./errors.ts";
 import type { Files } from "./files.ts";
 import type { GoogleAuth } from "./google-auth.ts";
 
+function toModelStatus(result: ModelProbeResult): {
+  modelState: ModelProbeResult["state"];
+  modelEndpoint?: string;
+  modelMessage?: string;
+} {
+  return {
+    modelState: result.state,
+    modelEndpoint: result.endpoint || undefined,
+    modelMessage: result.message,
+  };
+}
+
 export class WorkspaceService {
   private seeding = new Map<string, Promise<void>>();
+  private modelProbe: { at: number; result: ModelProbeResult } | null = null;
   constructor(
     private readonly db: Store,
     private readonly config: Config,
@@ -365,8 +379,28 @@ export class WorkspaceService {
         configured: agentConfigured(this.config),
         openbotConfigured: false,
         richThreads: true,
+        ...(await this.modelStatus()),
       },
     };
+  }
+
+  /**
+   * A cached one-request probe so the UI can show whether the configured model is
+   * answering before the first message. Sample/agui backends and an unconfigured
+   * model report "optional" without a network call. Cached for 30 seconds.
+   */
+  async modelStatus(): Promise<{
+    modelState: ModelProbeResult["state"];
+    modelEndpoint?: string;
+    modelMessage?: string;
+  }> {
+    if (this.config.agentBackend !== "model" || !this.config.model)
+      return { modelState: "optional" };
+    const cached = this.modelProbe;
+    if (cached && Date.now() - cached.at < 30_000) return toModelStatus(cached.result);
+    const result = await probeModelEndpoint(this.config.model);
+    this.modelProbe = { at: Date.now(), result };
+    return toModelStatus(result);
   }
 
   async sectionSnapshot(

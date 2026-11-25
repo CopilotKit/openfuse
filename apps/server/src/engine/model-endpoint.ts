@@ -78,3 +78,90 @@ export function explainModelFailures(events: Observable<BaseEvent>, spec: string
     }),
   );
 }
+
+export type ModelProbeState =
+  | "ready"
+  | "unreachable"
+  | "rejected"
+  | "missing"
+  | "scripted"
+  | "optional";
+
+export interface ModelProbeResult {
+  state: ModelProbeState;
+  endpoint: string;
+  detail?: string;
+  message?: string;
+}
+
+/**
+ * One tiny request, so a down endpoint is discovered before the first message.
+ * Cached by the caller; this function always performs the request.
+ */
+export async function probeModelEndpoint(
+  spec = process.env.MODEL ?? "",
+): Promise<ModelProbeResult> {
+  const provider = modelProvider(spec);
+  const endpoint = modelEndpoint(spec);
+  if (!spec) return { state: "missing", endpoint, message: "MODEL is not set" };
+  if (!endpoint) return { state: "missing", endpoint, message: `Unknown provider for ${spec}` };
+
+  const keyName =
+    provider === "anthropic"
+      ? "ANTHROPIC_API_KEY"
+      : provider === "openai"
+        ? "OPENAI_API_KEY"
+        : "GOOGLE_API_KEY";
+  const key = (process.env[keyName] ?? "").trim();
+  if (!key) return { state: "missing", endpoint, message: `${keyName} is not set` };
+
+  const id = spec.slice(spec.indexOf("/") + 1);
+  let url = "";
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  let body: unknown;
+  if (provider === "openai") {
+    url = `${endpoint}/chat/completions`;
+    headers.authorization = `Bearer ${key}`;
+    body = { model: id, messages: [{ role: "user", content: "hi" }], max_tokens: 1 };
+  } else if (provider === "anthropic") {
+    url = `${endpoint}/v1/messages`;
+    headers["x-api-key"] = key;
+    headers["anthropic-version"] = "2023-06-01";
+    body = { model: id, max_tokens: 1, messages: [{ role: "user", content: "hi" }] };
+  } else {
+    url = `${endpoint}/models/${encodeURIComponent(id)}:generateContent?key=${encodeURIComponent(key)}`;
+    body = {
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+      generationConfig: { maxOutputTokens: 1 },
+    };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch (error) {
+    const code = (error as { cause?: { code?: string } })?.cause?.code;
+    return {
+      state: "unreachable",
+      endpoint,
+      detail: code ? `${endpoint} (${code})` : endpoint,
+      message: modelUnreachableMessage(spec),
+    };
+  }
+  if (response.status === 401 || response.status === 403)
+    return { state: "rejected", endpoint, message: `${keyName} was rejected (${response.status})` };
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    return {
+      state: "rejected",
+      endpoint,
+      message: text.slice(0, 160).replace(/\s+/g, " ") || `HTTP ${response.status}`,
+    };
+  }
+  return { state: "ready", endpoint, message: "answering" };
+}
