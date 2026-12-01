@@ -4,17 +4,16 @@ import { type TestContext, test } from "node:test";
 import { EventSchemas, EventType } from "@ag-ui/core";
 import { lastValueFrom, toArray } from "rxjs";
 import { createApp } from "../apps/server/src/app.ts";
-import { createStore } from "../apps/server/src/db.ts";
 import { ConversationAgent } from "../apps/server/src/engine/conversation.ts";
 import { SearchService, searchInstructions } from "../apps/server/src/search.ts";
 import { browserFixture } from "./helpers/browser.ts";
 import { modelFixture } from "./helpers/model.ts";
 import { searchFixture, searchSource } from "./helpers/search.ts";
+import { testStore } from "./helpers/store.ts";
 
 const input = { objective: "Find useful public research", search_queries: ["public research"] };
 async function serviceFixture(t: TestContext) {
-  const db = await createStore();
-  t.after(() => db.close());
+  const db = await testStore(t);
   return { db, search: new SearchService(db) };
 }
 

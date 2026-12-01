@@ -162,6 +162,10 @@ export class Store {
     );
     return (result.rows[0]?.data as T | undefined) ?? null;
   }
+  /** Empty the table, so a reused database starts a test the way a fresh one would. */
+  async clear(): Promise<void> {
+    await this.db.query("DELETE FROM records");
+  }
   close(): Promise<void> {
     return this.db.close();
   }

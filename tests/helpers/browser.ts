@@ -8,8 +8,8 @@ import type { TestContext } from "node:test";
 import { Auth } from "../../apps/server/src/auth.ts";
 import { BrowserService } from "../../apps/server/src/browser.ts";
 import type { Config } from "../../apps/server/src/config.ts";
-import { createStore } from "../../apps/server/src/db.ts";
 import { Files } from "../../apps/server/src/files.ts";
+import { testStore } from "./store.ts";
 
 export async function browserFixture(
   t: TestContext,
@@ -28,7 +28,7 @@ export async function browserFixture(
   const address = server.address();
   assert(address && typeof address !== "string");
   const directory = await mkdtemp(join(tmpdir(), "mymuse-browser-service-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const config: Config = {
     mode: "sample",
     port: 8787,
@@ -47,7 +47,6 @@ export async function browserFixture(
   t.after(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   });
   return { db, service, config };
