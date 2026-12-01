@@ -181,6 +181,23 @@ async function probeModel() {
       detail: `MODEL=${spec}`,
       fix: `check ${keyNameOf(provider)} for this endpoint`,
     };
+  // A shared free pool throttles rather than rejects; the key is still valid.
+  if (response.status === 429) {
+    const text = await response.text().catch(() => "");
+    return {
+      state: "limited",
+      note: `rate limited (${response.status})`,
+      detail: text.slice(0, 160).replace(/\s+/g, " ") || `MODEL=${spec}`,
+      fix: "wait for the free pool, or `pnpm model:hosted` to pick another free model",
+    };
+  }
+  if (response.status >= 500)
+    return {
+      state: "unreachable",
+      note: `not answering (${response.status})`,
+      detail: `MODEL=${spec} at ${endpoint}`,
+      fix: "check the provider status page and the base URL",
+    };
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     return {
@@ -326,6 +343,7 @@ const glyph = {
   scripted: "\u00b7",
   unreachable: "\u2718",
   rejected: "\u2718",
+  limited: "\u2718",
 };
 const note = {
   ready: "set",
@@ -340,7 +358,12 @@ for (const section of sections) {
   console.log(`\n${section.title}`);
   console.log(`  ${section.intro}`);
   for (const item of section.items) {
-    if (item.state === "missing" || item.state === "unreachable" || item.state === "rejected")
+    if (
+      item.state === "missing" ||
+      item.state === "unreachable" ||
+      item.state === "rejected" ||
+      item.state === "limited"
+    )
       missing += 1;
     console.log(`  ${glyph[item.state]} ${item.name.padEnd(34)} ${item.note ?? note[item.state]}`);
     if (item.detail) console.log(`      ${item.detail}`);

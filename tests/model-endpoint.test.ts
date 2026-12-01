@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import test from "node:test";
 import { type BaseEvent, EventType } from "@ag-ui/core";
 import { lastValueFrom, of, throwError, toArray } from "rxjs";
@@ -7,6 +9,7 @@ import {
   isModelConnectionFailure,
   modelEndpoint,
   modelUnreachableMessage,
+  probeModelEndpoint,
 } from "../apps/server/src/engine/model-endpoint.ts";
 
 function withEnv(values: Record<string, string | undefined>, run: () => void) {
@@ -16,6 +19,23 @@ function withEnv(values: Record<string, string | undefined>, run: () => void) {
     else process.env[key] = value;
   try {
     run();
+  } finally {
+    for (const [key, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  }
+}
+
+async function withEnvAsync<T>(
+  values: Record<string, string | undefined>,
+  run: () => Promise<T>,
+): Promise<T> {
+  const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values))
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  try {
+    return await run();
   } finally {
     for (const [key, value] of Object.entries(saved))
       if (value === undefined) delete process.env[key];
@@ -61,6 +81,31 @@ test("only transport failures are treated as an unreachable model", () => {
     "Invalid model string",
   ])
     assert.equal(isModelConnectionFailure(message), false, message);
+});
+
+test("a rate-limited endpoint is limited, not a rejected key", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(429, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "temporarily rate-limited upstream" } }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    const result = await withEnvAsync(
+      {
+        MODEL: "openai/free-model",
+        OPENAI_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+        OPENAI_API_KEY: "test-key",
+      },
+      () => probeModelEndpoint(),
+    );
+    assert.equal(result.state, "limited");
+    assert.match(result.message ?? "", /rate-limited/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test("a run error event carries the explanation instead of the transport text", async () => {

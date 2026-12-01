@@ -1374,9 +1374,11 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
                       ? "Model unreachable"
                       : w.runtime.modelState === "rejected"
                         ? "Model key rejected"
-                        : w.runtime.modelState === "missing"
-                          ? "Model not configured"
-                          : `Model ${w.runtime.modelState || "?"}`
+                        : w.runtime.modelState === "limited"
+                          ? "Model rate-limited"
+                          : w.runtime.modelState === "missing"
+                            ? "Model not configured"
+                            : `Model ${w.runtime.modelState || "?"}`
                 }
               />
               <Button

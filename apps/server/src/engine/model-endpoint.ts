@@ -83,6 +83,7 @@ export type ModelProbeState =
   | "ready"
   | "unreachable"
   | "rejected"
+  | "limited"
   | "missing"
   | "scripted"
   | "optional";
@@ -155,6 +156,21 @@ export async function probeModelEndpoint(
   }
   if (response.status === 401 || response.status === 403)
     return { state: "rejected", endpoint, message: `${keyName} was rejected (${response.status})` };
+  // A shared free pool throttles rather than rejects; the key is still valid.
+  if (response.status === 429) {
+    const text = await response.text().catch(() => "");
+    return {
+      state: "limited",
+      endpoint,
+      message: text.slice(0, 160).replace(/\s+/g, " ") || `Rate limited (${response.status})`,
+    };
+  }
+  if (response.status >= 500)
+    return {
+      state: "unreachable",
+      endpoint,
+      message: `${endpoint} answered HTTP ${response.status}`,
+    };
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     return {

@@ -209,6 +209,7 @@ export type ModelProbeState =
   | "ready"
   | "unreachable"
   | "rejected"
+  | "limited"
   | "missing"
   | "scripted"
   | "optional";
