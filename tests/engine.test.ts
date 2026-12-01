@@ -7,6 +7,7 @@ import { createStore } from "../apps/server/src/db.ts";
 import { analyzeSpending } from "../apps/server/src/engine/finance.ts";
 import { TaskWorker } from "../apps/server/src/engine/worker.ts";
 import type { AgentTask } from "../packages/domain/src/agent.ts";
+import { testStore } from "./helpers/store.ts";
 
 function task(id = "task1"): AgentTask {
   return {
@@ -27,45 +28,37 @@ function task(id = "task1"): AgentTask {
     artifactIds: [],
   };
 }
-test("two workers claim one task only once", async () => {
-  const db = await createStore();
-  try {
-    await db.put("owner", "tasks", task());
-    let calls = 0;
-    const handle = async () => {
-      calls++;
-      return { status: "succeeded" as const, result: "actual result" };
-    };
-    await Promise.all([new TaskWorker(db, handle).tick(), new TaskWorker(db, handle).tick()]);
-    assert.equal(calls, 1);
-    assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "succeeded");
-  } finally {
-    await db.close();
-  }
+test("two workers claim one task only once", async (t) => {
+  const db = await testStore(t);
+  await db.put("owner", "tasks", task());
+  let calls = 0;
+  const handle = async () => {
+    calls++;
+    return { status: "succeeded" as const, result: "actual result" };
+  };
+  await Promise.all([new TaskWorker(db, handle).tick(), new TaskWorker(db, handle).tick()]);
+  assert.equal(calls, 1);
+  assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "succeeded");
 });
-test("cancellation invalidates a stale worker before its next effect", async () => {
-  const db = await createStore();
-  try {
-    await db.put("owner", "tasks", task());
-    let effects = 0;
-    const worker = new TaskWorker(db, async (owner, value, ctx) => {
-      await db.compareAndSwap(
-        owner,
-        "tasks",
-        value.id,
-        { status: "running" },
-        { status: "cancelled", leaseId: null, leaseUntil: null },
-      );
-      await ctx.guard();
-      effects++;
-      return { status: "succeeded" };
-    });
-    await worker.tick();
-    assert.equal(effects, 0);
-    assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "cancelled");
-  } finally {
-    await db.close();
-  }
+test("cancellation invalidates a stale worker before its next effect", async (t) => {
+  const db = await testStore(t);
+  await db.put("owner", "tasks", task());
+  let effects = 0;
+  const worker = new TaskWorker(db, async (owner, value, ctx) => {
+    await db.compareAndSwap(
+      owner,
+      "tasks",
+      value.id,
+      { status: "running" },
+      { status: "cancelled", leaseId: null, leaseUntil: null },
+    );
+    await ctx.guard();
+    effects++;
+    return { status: "succeeded" };
+  });
+  await worker.tick();
+  assert.equal(effects, 0);
+  assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "cancelled");
 });
 test("expired leases recover saved checkpoints after the database restarts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "mymuse-engine-"));
@@ -80,60 +73,52 @@ test("expired leases recover saved checkpoints after the database restarts", asy
     });
     await db.close();
     db = await createStore({ dataDir: join(directory, "db") });
-    try {
-      let observed: unknown;
-      const worker = new TaskWorker(db, async (_owner, value, ctx) => {
-        observed = value.state;
-        await ctx.event("step", "Resumed at the checkpoint");
-        return { status: "succeeded", result: "Recovered" };
-      });
-      await worker.tick();
-      assert.deepEqual(observed, { completedStep: "imported", fileId: "persisted-file" });
-      assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "succeeded");
-    } finally {
-      await db.close();
-    }
+    let observed: unknown;
+    const worker = new TaskWorker(db, async (_owner, value, ctx) => {
+      observed = value.state;
+      await ctx.event("step", "Resumed at the checkpoint");
+      return { status: "succeeded", result: "Recovered" };
+    });
+    await worker.tick();
+    assert.deepEqual(observed, { completedStep: "imported", fileId: "persisted-file" });
+    assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "succeeded");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
-test("scheduled tasks wait for due time and approvals wait for a recorded outcome", async () => {
-  const db = await createStore();
-  try {
-    let now = 1000,
-      calls = 0;
-    const worker = new TaskWorker(
-      db,
-      async () => {
-        calls++;
-        return { status: "succeeded" };
-      },
-      { now: () => now },
-    );
-    await db.put("owner", "tasks", {
-      ...task("later"),
-      status: "scheduled",
-      nextRunAt: new Date(2000).toISOString(),
-    });
-    await worker.tick();
-    assert.equal(calls, 0);
-    now = 3000;
-    await worker.tick();
-    assert.equal(calls, 1);
-    await db.put("owner", "tasks", {
-      ...task("review"),
-      status: "waiting_approval",
-      actionId: "a",
-    });
-    await db.put("owner", "actions", { id: "a", status: "awaiting_review" });
-    await worker.tick();
-    assert.equal(calls, 1);
-    await db.put("owner", "actions", { id: "a", status: "succeeded" });
-    await worker.tick();
-    assert.equal(calls, 2);
-  } finally {
-    await db.close();
-  }
+test("scheduled tasks wait for due time and approvals wait for a recorded outcome", async (t) => {
+  const db = await testStore(t);
+  let now = 1000,
+    calls = 0;
+  const worker = new TaskWorker(
+    db,
+    async () => {
+      calls++;
+      return { status: "succeeded" };
+    },
+    { now: () => now },
+  );
+  await db.put("owner", "tasks", {
+    ...task("later"),
+    status: "scheduled",
+    nextRunAt: new Date(2000).toISOString(),
+  });
+  await worker.tick();
+  assert.equal(calls, 0);
+  now = 3000;
+  await worker.tick();
+  assert.equal(calls, 1);
+  await db.put("owner", "tasks", {
+    ...task("review"),
+    status: "waiting_approval",
+    actionId: "a",
+  });
+  await db.put("owner", "actions", { id: "a", status: "awaiting_review" });
+  await worker.tick();
+  assert.equal(calls, 1);
+  await db.put("owner", "actions", { id: "a", status: "succeeded" });
+  await worker.tick();
+  assert.equal(calls, 2);
 });
 test("finance artifacts compute cents exactly and reject ambiguous CSV", () => {
   const report = analyzeSpending(
@@ -150,26 +135,22 @@ test("finance artifacts compute cents exactly and reject ambiguous CSV", () => {
   );
 });
 
-test("pending reviews do not starve queued work", async () => {
-  const db = await createStore();
-  try {
-    for (let i = 0; i < 4; i++) {
-      await db.put("owner", "tasks", {
-        ...task(`review-${i}`),
-        status: "waiting_approval",
-        actionId: `action-${i}`,
-      });
-      await db.put("owner", "actions", { id: `action-${i}`, status: "awaiting_review" });
-    }
-    await db.put("owner", "tasks", task("ready"));
-    await new TaskWorker(db, async () => ({ status: "succeeded" })).tick();
-    assert.equal((await db.get<AgentTask>("owner", "tasks", "ready"))?.status, "succeeded");
-  } finally {
-    await db.close();
+test("pending reviews do not starve queued work", async (t) => {
+  const db = await testStore(t);
+  for (let i = 0; i < 4; i++) {
+    await db.put("owner", "tasks", {
+      ...task(`review-${i}`),
+      status: "waiting_approval",
+      actionId: `action-${i}`,
+    });
+    await db.put("owner", "actions", { id: `action-${i}`, status: "awaiting_review" });
   }
+  await db.put("owner", "tasks", task("ready"));
+  await new TaskWorker(db, async () => ({ status: "succeeded" })).tick();
+  assert.equal((await db.get<AgentTask>("owner", "tasks", "ready"))?.status, "succeeded");
 });
-test("a long-running task does not starve queued work", async () => {
-  const db = await createStore();
+test("a long-running task does not starve queued work", async (t) => {
+  const db = await testStore(t);
   let finish: () => void = () => {};
   const finished = new Promise<void>((resolve) => {
     finish = resolve;
@@ -196,49 +177,40 @@ test("a long-running task does not starve queued work", async () => {
   } finally {
     finish();
     await first;
-    await db.close();
   }
 });
-test("run history keeps the time the run started", async () => {
-  const db = await createStore();
-  try {
-    await db.put("owner", "tasks", task());
-    let clock = Date.parse("2026-01-01T00:00:00.000Z");
-    await new TaskWorker(
-      db,
-      async () => {
-        clock += 60000;
-        return { status: "succeeded" };
-      },
-      { now: () => clock },
-    ).tick();
-    const [run] = (await db.scan<{ startedAt: string; finishedAt: string }>("runs")).map(
-      ({ value }) => value,
-    );
-    assert.equal(run?.startedAt, "2026-01-01T00:00:00.000Z");
-    assert.equal(run?.finishedAt, "2026-01-01T00:01:00.000Z");
-  } finally {
-    await db.close();
-  }
+test("run history keeps the time the run started", async (t) => {
+  const db = await testStore(t);
+  await db.put("owner", "tasks", task());
+  let clock = Date.parse("2026-01-01T00:00:00.000Z");
+  await new TaskWorker(
+    db,
+    async () => {
+      clock += 60000;
+      return { status: "succeeded" };
+    },
+    { now: () => clock },
+  ).tick();
+  const [run] = (await db.scan<{ startedAt: string; finishedAt: string }>("runs")).map(
+    ({ value }) => value,
+  );
+  assert.equal(run?.startedAt, "2026-01-01T00:00:00.000Z");
+  assert.equal(run?.finishedAt, "2026-01-01T00:01:00.000Z");
 });
-test("a failed run record does not leave the task stuck in the worker", async () => {
-  const db = await createStore();
-  try {
-    await db.put("owner", "tasks", task());
-    const flaky = Object.create(db) as typeof db;
-    flaky.put = (async (owner: string, kind: string, value: { id: string }) => {
-      if (kind === "runs") throw new Error("database unavailable");
-      return db.put(owner, kind, value);
-    }) as typeof db.put;
-    const worker = new TaskWorker(flaky, async () => ({ status: "succeeded" }));
-    await worker.tick().catch(() => {});
-    const stopped = await Promise.race([
-      worker.stop().then(() => true),
-      new Promise((r) => setTimeout(() => r(false), 500)),
-    ]);
-    assert.equal(stopped, true);
-    assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "failed");
-  } finally {
-    await db.close();
-  }
+test("a failed run record does not leave the task stuck in the worker", async (t) => {
+  const db = await testStore(t);
+  await db.put("owner", "tasks", task());
+  const flaky = Object.create(db) as typeof db;
+  flaky.put = (async (owner: string, kind: string, value: { id: string }) => {
+    if (kind === "runs") throw new Error("database unavailable");
+    return db.put(owner, kind, value);
+  }) as typeof db.put;
+  const worker = new TaskWorker(flaky, async () => ({ status: "succeeded" }));
+  await worker.tick().catch(() => {});
+  const stopped = await Promise.race([
+    worker.stop().then(() => true),
+    new Promise((r) => setTimeout(() => r(false), 500)),
+  ]);
+  assert.equal(stopped, true);
+  assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "failed");
 });

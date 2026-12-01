@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createApp } from "../apps/server/src/app.ts";
-import { createStore } from "../apps/server/src/db.ts";
 import type { ActionProposal } from "../packages/domain/src/index.ts";
 import { modelFixture } from "./helpers/model.ts";
+import { testStore } from "./helpers/store.ts";
 
 for (const scenario of [
   {
@@ -40,7 +40,7 @@ for (const scenario of [
       errorStatus: (index) => (index > 0 ? 503 : undefined),
     });
     const directory = await mkdtemp(join(tmpdir(), "mymuse-model-outcome-"));
-    const db = await createStore();
+    const db = await testStore(t);
     const server = await createApp(db, {
       mode: "sample",
       port: 8787,
@@ -69,7 +69,6 @@ for (const scenario of [
       }
     } finally {
       await server.agent.stop();
-      await db.close();
       await rm(directory, { recursive: true, force: true });
     }
   });
@@ -84,7 +83,7 @@ test("a model task keeps every earlier answer when it asks again", async (t) => 
         : { name: "finish_task", arguments: { summary: "Planned." } },
   );
   const directory = await mkdtemp(join(tmpdir(), "mymuse-model-answers-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const server = await createApp(db, {
     mode: "sample",
     port: 8787,
@@ -117,7 +116,6 @@ test("a model task keeps every earlier answer when it asks again", async (t) => 
       assert.ok(last.includes(text), `the third run's request is missing "${text}": ${last}`);
   } finally {
     await server.agent.stop();
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

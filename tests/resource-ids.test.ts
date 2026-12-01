@@ -11,6 +11,7 @@ import { createStore, type Store } from "../apps/server/src/db.ts";
 import { Files, sanitizeFileName } from "../apps/server/src/files.ts";
 import { createSamplePdf } from "../packages/integrations/src/pdf.ts";
 import { browserFixture } from "./helpers/browser.ts";
+import { testStore } from "./helpers/store.ts";
 
 let db: Store, app: Awaited<ReturnType<typeof createApp>>["app"], token: string, directory: string;
 const headers = () => ({ Authorization: `Bearer ${token}`, "Content-Type": "application/json" });
@@ -63,8 +64,7 @@ test("file names never collapse to an empty display name", () => {
 test("file lookups reject malformed IDs instead of probing storage", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "mymuse-file-id-"));
   t.after(async () => rm(dir, { recursive: true, force: true }));
-  const store = await createStore();
-  t.after(() => store.close());
+  const store = await testStore(t);
   const config: Config = {
     mode: "sample",
     port: 8787,

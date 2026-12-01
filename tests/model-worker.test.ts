@@ -6,18 +6,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createApp } from "../apps/server/src/app.ts";
-import { createStore, type Store } from "../apps/server/src/db.ts";
+import type { Store } from "../apps/server/src/db.ts";
 import { createDemoModel, demoModel } from "../apps/server/src/demo/model.ts";
 import type { AgentTask } from "../packages/domain/src/agent.ts";
 import type { ActionProposal } from "../packages/domain/src/index.ts";
 import { browserFixture } from "./helpers/browser.ts";
 import { fixture as computerFixture } from "./helpers/computer.ts";
 import { modelFixture } from "./helpers/model.ts";
+import { testStore } from "./helpers/store.ts";
 
 for (const checkpoint of ["artifact", "cache"] as const) {
   test(`model fill reuses its PDF after a failed ${checkpoint} checkpoint`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "mymuse-model-fill-"));
-    const db = await createStore();
+    const db = await testStore(t);
     const calls: { name: string; arguments: object }[] = [];
     const { requests } = await modelFixture(t, (index) => calls[index]);
     const server = await createApp(db, {
@@ -90,7 +91,6 @@ for (const checkpoint of ["artifact", "cache"] as const) {
       );
     } finally {
       await server.agent.stop();
-      await db.close();
       await rm(directory, { recursive: true, force: true });
     }
   });
@@ -98,7 +98,7 @@ for (const checkpoint of ["artifact", "cache"] as const) {
 
 test("CopilotKit model worker executes server tools and persists the confirmed outcome", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "mymuse-model-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const calls: { name: string; arguments: object }[] = [
     {
       name: "set_plan",
@@ -199,14 +199,13 @@ test("CopilotKit model worker executes server tools and persists the confirmed o
     );
   } finally {
     await server.agent.stop();
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
 
 test("the model worker keeps the text a model replies with when it calls no tool", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "mymuse-model-text-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const mock = createDemoModel({ latency: 0, firstByteDelay: 0 });
   await mock.start();
   const previousBase = process.env.OPENAI_BASE_URL;
@@ -247,14 +246,13 @@ test("the model worker keeps the text a model replies with when it calls no tool
     );
   } finally {
     await server.agent.stop();
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
 
 test("replaying a completed prepared action returns its receipt without reopening approval", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "mymuse-model-replay-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const draft = {
     title: "Sample walk",
     start: "2026-10-10T10:00:00-07:00",
@@ -313,7 +311,6 @@ test("replaying a completed prepared action returns its receipt without reopenin
     assert.ok(requests.some((request) => request.body.includes(String(completed.result))));
   } finally {
     await server.agent.stop();
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -380,7 +377,7 @@ test("browser reads keep observation identity distinct while reusing one session
 
 test("a task cancelled while the model run is being prepared never calls the provider", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "mymuse-model-cancel-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const { requests } = await modelFixture(t, () => undefined);
   const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const get = db.get.bind(db);
@@ -416,14 +413,13 @@ test("a task cancelled while the model run is being prepared never calls the pro
     assert.equal(requests.length, 0);
   } finally {
     await server.agent.stop();
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
 
 test("aborting delegated read_web stops before page read and requeues the task", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "mymuse-model-browser-abort-"));
-  const db = await createStore();
+  const db = await testStore(t);
   const browserCalls: string[] = [];
   let resolveNavigation!: () => void;
   const navigationStarted = new Promise<void>((resolve) => {
@@ -489,7 +485,6 @@ test("aborting delegated read_web stops before page read and requeues the task",
     await server.agent.stop();
     browserWorker.closeAllConnections();
     await new Promise<void>((resolve) => browserWorker.close(() => resolve()));
-    await db.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

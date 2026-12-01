@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import type { Config } from "../apps/server/src/config.ts";
-import { createStore } from "../apps/server/src/db.ts";
 import { GoogleAuth } from "../apps/server/src/google-auth.ts";
 import { encryptSecret } from "../packages/integrations/src/vault.ts";
+import { testStore } from "./helpers/store.ts";
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {
@@ -33,8 +33,7 @@ function oauthConfig(): Config {
 }
 
 test("old refresh cannot overwrite a newly connected Google account", async (t) => {
-  const db = await createStore();
-  t.after(() => db.close());
+  const db = await testStore(t);
   const key = randomBytes(32).toString("base64");
   const config: Config = {
     mode: "live",
@@ -93,8 +92,7 @@ test("old refresh cannot overwrite a newly connected Google account", async (t) 
 });
 
 test("OAuth callbacks require a known, single-use state", async (t) => {
-  const db = await createStore();
-  t.after(() => db.close());
+  const db = await testStore(t);
   const config: Config = {
     mode: "live",
     port: 8787,
@@ -120,8 +118,7 @@ test("OAuth callbacks require a known, single-use state", async (t) => {
 
 for (const stage of ["token", "profile"]) {
   test(`disconnect invalidates an OAuth callback suspended during ${stage}`, async (t) => {
-    const db = await createStore();
-    t.after(() => db.close());
+    const db = await testStore(t);
     const auth = new GoogleAuth(db, oauthConfig());
     const { url } = await auth.connect("callback-race", true);
     const state = new URL(url).searchParams.get("state");
@@ -150,8 +147,7 @@ for (const stage of ["token", "profile"]) {
 }
 
 test("disconnect invalidates pending OAuth state before a callback contacts Google", async (t) => {
-  const db = await createStore();
-  t.after(() => db.close());
+  const db = await testStore(t);
   const auth = new GoogleAuth(db, oauthConfig());
   const { url } = await auth.connect("pending-owner", false);
   const state = new URL(url).searchParams.get("state");
@@ -171,8 +167,7 @@ test("disconnect invalidates pending OAuth state before a callback contacts Goog
 });
 
 test("a newer connect attempt invalidates an older callback already exchanging its code", async (t) => {
-  const db = await createStore();
-  t.after(() => db.close());
+  const db = await testStore(t);
   const auth = new GoogleAuth(db, oauthConfig());
   const first = new URL((await auth.connect("reconnect-owner", false)).url).searchParams.get(
     "state",
@@ -204,8 +199,7 @@ test("a newer connect attempt invalidates an older callback already exchanging i
 });
 
 test("an in-flight refresh cannot restore credentials after disconnect", async (t) => {
-  const db = await createStore();
-  t.after(() => db.close());
+  const db = await testStore(t);
   const config = oauthConfig();
   assert.ok(config.encryptionKey);
   await db.put("refresh-disconnect", "credentials", {

@@ -6,6 +6,7 @@ import test from "node:test";
 import { createStore } from "../apps/server/src/db.ts";
 import type { JevAdapter } from "../apps/server/src/jev/adapter.ts";
 import { JevService } from "../apps/server/src/jev/service.ts";
+import { testFileStore } from "./helpers/store.ts";
 
 const options = [
   {
@@ -71,12 +72,7 @@ test("panels survive restart and reject owner, thread, option, version and repla
 });
 
 test("new generation supersedes an old panel and prevents late inference publication", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-race-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -124,12 +120,7 @@ test("new generation supersedes an old panel and prevents late inference publica
 });
 
 test("refinement reuses all candidates and permits a new selection", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-refine-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const more = [
     ...options,
     {
@@ -182,12 +173,7 @@ test("refinement reuses all candidates and permits a new selection", async (t) =
 });
 
 test("aborted decision never publishes a panel", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-abort-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const controller = new AbortController();
   const cancelling: JevAdapter = {
     decide: async ({ options }) => {
@@ -201,12 +187,7 @@ test("aborted decision never publishes a panel", async (t) => {
 });
 
 test("failed and aborted decisions keep the prior panel, while an agent decision clears it", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-preserve-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const initial = new JevService({ store, adapter, mode: "sample" });
   const first = await initial.createPanel(
     "owner",
@@ -263,12 +244,7 @@ test("failed and aborted decisions keep the prior panel, while an agent decision
 });
 
 test("stale refinement cannot reserve over a newer published panel", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-stale-refine-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const service = new JevService({ store, adapter, mode: "sample" });
   const first = await service.createPanel(
     "owner",
@@ -318,12 +294,7 @@ test("stale refinement cannot reserve over a newer published panel", async (t) =
 });
 
 test("refinement after a selection remains selectable as a new panel", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-select-refine-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const service = new JevService({ store, adapter, mode: "sample" });
   const first = await service.createPanel(
     "owner",
@@ -358,12 +329,7 @@ test("refinement after a selection remains selectable as a new panel", async (t)
 });
 
 test("candidate source lookup uses the full current set and rejects sample proof in live mode", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-sources-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const four = [
     ...options,
     {
@@ -410,12 +376,7 @@ test("candidate source lookup uses the full current set and rejects sample proof
 });
 
 test("evidence records are scoped to owner, thread, and run", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-evidence-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const service = new JevService({ store, adapter, mode: "live" });
   await service.noteEvidence("owner", "thread", "run-1", "mail", "trip-thread");
   await service.noteEvidence(
@@ -443,12 +404,7 @@ test("evidence records are scoped to owner, thread, and run", async (t) => {
 });
 
 test("a selection made during inference prevents the new panel from replacing it", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-select-race-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const initial = new JevService({ store, adapter, mode: "sample" });
   const first = await initial.createPanel(
     "owner",
@@ -503,12 +459,7 @@ test("a selection made during inference prevents the new panel from replacing it
 });
 
 test("refinement uses a selection that races before generation reservation", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-pre-reserve-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const four = [
     ...options,
     {
@@ -594,12 +545,7 @@ test("refinement uses a selection that races before generation reservation", asy
 });
 
 test("mail evidence lookup uses direct run marker and web evidence stores bounded text", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-evidence-text-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const service = new JevService({ store, adapter, mode: "live" });
   await service.noteEvidence("owner", "thread", "run", "mail", "trip-thread");
   const originalList = store.list.bind(store);
@@ -634,12 +580,7 @@ test("mail evidence lookup uses direct run marker and web evidence stores bounde
 });
 
 test("an agent decision invalidates the older panel but a failed decision preserves it", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-agent-expire-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const firstService = new JevService({ store, adapter, mode: "sample" });
   const first = await firstService.createPanel(
     "owner",
@@ -682,12 +623,7 @@ test("an agent decision invalidates the older panel but a failed decision preser
 });
 
 test("ordinary-turn expiry rejects stale actions while preserving a concurrent selection", async (t) => {
-  const dataDir = join(await mkdtemp(join(tmpdir(), "jev-turn-expire-")), "db");
-  const store = await createStore({ dataDir });
-  t.after(async () => {
-    await store.close();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+  const store = await testFileStore();
   const service = new JevService({ store, adapter, mode: "sample" });
   const first = await service.createPanel(
     "owner",

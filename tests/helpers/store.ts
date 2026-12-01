@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { createStore, type Store } from "../../apps/server/src/db.ts";
 
@@ -16,4 +19,19 @@ export async function testStore(t: TestContext): Promise<Store> {
     pooled.push(store);
   });
   return store;
+}
+
+// Tests that check on-disk behaviour still only need an empty database, so they share one
+// directory for the file. A test that restarts the store keeps its own instance.
+let fileBacked: Store | undefined;
+
+/** A shared on-disk store, empty at the start of each test. */
+export async function testFileStore(): Promise<Store> {
+  if (!fileBacked) {
+    const directory = mkdtempSync(join(tmpdir(), "mymuse-test-store-"));
+    process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
+    fileBacked = await createStore({ dataDir: join(directory, "db") });
+  }
+  await fileBacked.clear();
+  return fileBacked;
 }
