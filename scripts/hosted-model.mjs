@@ -133,10 +133,17 @@ async function openRouterModel() {
     }
     return { model: requested, free: free.includes(requested) };
   }
-  if (free.includes(provider.defaultModel)) return { model: provider.defaultModel, free: true };
+  if (free.includes(provider.defaultModel)) {
+    // The first free model can be rate-limited upstream; keep the rest as fallbacks.
+    return {
+      model: provider.defaultModel,
+      free: true,
+      candidates: [provider.defaultModel, ...free.filter((id) => id !== provider.defaultModel)],
+    };
+  }
   if (free.length) {
     console.log(`${provider.defaultModel} is no longer free; using ${free[0]}.`);
-    return { model: free[0], free: true };
+    return { model: free[0], free: true, candidates: free };
   }
   console.error(
     `${provider.label} lists no free models right now. Pass --model to pick a paid one.`,
@@ -182,42 +189,55 @@ async function googleModel() {
 }
 
 const chosen = isGoogle ? await googleModel() : await openRouterModel();
-const modelId = chosen.model;
-const spec = isGoogle ? `google/${modelId}` : `openai/${modelId}`;
+const candidates = chosen.candidates ?? [chosen.model];
+const spec = (modelId) => (isGoogle ? `google/${modelId}` : `openai/${modelId}`);
 
-process.stdout.write(`Asking ${provider.label} / ${modelId} for a reply… `);
-const completion = isGoogle
-  ? await call(
-      `${provider.baseUrl}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: "Reply in one short sentence: it works." }] }],
-          generationConfig: { maxOutputTokens: 40 },
-        }),
-        timeout: 60_000,
-      },
-    )
-  : await call(`${provider.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model: modelId,
-        messages: [{ role: "user", content: "Reply in one short sentence: it works." }],
-        max_tokens: 40,
-      }),
-      timeout: 60_000,
-    });
-
-const { response, body } = completion;
-const text =
+const replyText = ({ body }) =>
   typeof body?.choices?.[0]?.message?.content === "string"
     ? body.choices[0].message.content.trim()
     : (body?.candidates?.[0]?.content?.parts ?? [])
         .map((part) => part.text ?? "")
         .join("")
         .trim();
+
+let modelId = candidates[0];
+let completion = null;
+let text = "";
+for (const candidate of candidates) {
+  modelId = candidate;
+  process.stdout.write(
+    `${candidate === candidates[0] ? "" : "\n"}Asking ${provider.label} / ${candidate} for a reply… `,
+  );
+  completion = isGoogle
+    ? await call(
+        `${provider.baseUrl}/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              { role: "user", parts: [{ text: "Reply in one short sentence: it works." }] },
+            ],
+            generationConfig: { maxOutputTokens: 40 },
+          }),
+          timeout: 60_000,
+        },
+      )
+    : await call(`${provider.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: candidate,
+          messages: [{ role: "user", content: "Reply in one short sentence: it works." }],
+          max_tokens: 40,
+        }),
+        timeout: 60_000,
+      });
+  text = replyText(completion);
+  if (text) break;
+}
+
+const { response, body } = completion;
 
 if (!text) {
   const detail =
@@ -240,12 +260,12 @@ console.log(`ok: “${text}”`);
 const settings = isGoogle
   ? [
       ["AGENT_BACKEND", "model"],
-      ["MODEL", spec],
+      ["MODEL", spec(modelId)],
       ["GOOGLE_API_KEY", key],
     ]
   : [
       ["AGENT_BACKEND", "model"],
-      ["MODEL", spec],
+      ["MODEL", spec(modelId)],
       ["OPENAI_API_KEY", key],
       ["OPENAI_BASE_URL", provider.baseUrl],
       ["OPENAI_CHAT_COMPLETIONS", "true"],
