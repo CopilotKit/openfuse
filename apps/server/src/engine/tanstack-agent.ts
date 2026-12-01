@@ -16,9 +16,10 @@ import {
 import { type AnthropicChatModel, anthropicText } from "@tanstack/ai-anthropic";
 import { type GeminiTextModel, geminiText } from "@tanstack/ai-gemini";
 import { type OpenAIChatModel, openaiChatCompletions, openaiText } from "@tanstack/ai-openai";
-import { map, mergeMap, type Observable } from "rxjs";
+import { map, mergeMap, Observable, type Subscription } from "rxjs";
 import { z } from "zod";
 import { MODEL_MAX_RETRIES } from "../config.ts";
+import { isModelRateLimit } from "./model-endpoint.ts";
 
 // Same "provider/model" strings, env vars and base URL formats as the AI SDK resolver in
 // @copilotkit/runtime. Each provider SDK retries transient failures up to MODEL_MAX_RETRIES times.
@@ -110,9 +111,80 @@ const stateTools = [
   }),
 ];
 
+/** Events that prove the model answered, so its output must never be replayed. */
+const committedEvents = new Set<string>([
+  EventType.TEXT_MESSAGE_START,
+  EventType.TEXT_MESSAGE_CONTENT,
+  EventType.TEXT_MESSAGE_CHUNK,
+  EventType.TOOL_CALL_START,
+  EventType.TOOL_CALL_ARGS,
+  EventType.TOOL_CALL_RESULT,
+  EventType.STATE_SNAPSHOT,
+  EventType.STATE_DELTA,
+]);
+
+/**
+ * Runs the primary model, then each fallback, when a model is rate-limited before it
+ * produces anything. A throttled free pool answers 429 for one model while another
+ * still works, and nothing has been shown to the person yet, so replaying is safe.
+ * Once text or a tool call arrives the model has answered and the run is not restarted.
+ */
+export function withModelFallback(
+  specs: string[],
+  run: (spec: string) => Observable<BaseEvent>,
+): Observable<BaseEvent> {
+  return new Observable<BaseEvent>((subscriber) => {
+    let index = 0;
+    let subscription: Subscription | undefined;
+    const attempt = () => {
+      const spec = specs[index];
+      // RUN_STARTED and step events are buffered: a retried attempt sends its own.
+      const buffered: BaseEvent[] = [];
+      let committed = false;
+      const commit = () => {
+        committed = true;
+        for (const event of buffered.splice(0)) subscriber.next(event);
+      };
+      const nextModel = (error: unknown) => {
+        if (committed || index + 1 >= specs.length || !isModelRateLimit(error)) return false;
+        index++;
+        subscription?.unsubscribe();
+        attempt();
+        return true;
+      };
+      subscription = run(spec).subscribe({
+        next: (event) => {
+          if (event.type === EventType.RUN_ERROR) {
+            const message = (event as { message?: unknown }).message;
+            if (nextModel(typeof message === "string" ? message : "429")) return;
+          }
+          if (committed || committedEvents.has(event.type)) {
+            if (!committed) commit();
+            subscriber.next(event);
+            return;
+          }
+          buffered.push(event);
+        },
+        error: (error: unknown) => {
+          if (nextModel(error)) return;
+          subscriber.error(error);
+        },
+        complete: () => {
+          if (!committed) commit();
+          subscriber.complete();
+        },
+      });
+    };
+    attempt();
+    return () => subscription?.unsubscribe();
+  });
+}
+
 /** A BuiltInAgent in TanStack factory mode with the options of the classic AI SDK mode. */
 export function tanstackAgent(options: {
   model: string;
+  /** Tried in order when `model` is rate-limited before it answers. */
+  fallbacks?: string[];
   maxSteps: number;
   tools: ToolDefinition[];
   prompt: string;
@@ -121,45 +193,62 @@ export function tanstackAgent(options: {
   /** Said when the step limit, not the model, ends a run; otherwise the reply just stops. */
   stepLimitNote?: string;
 }) {
-  const agent = new BuiltInAgent({
-    type: "tanstack",
-    factory: ({ input, abortController }) => {
-      const converted = convertInputToTanStackAI(input);
-      // Build the system prompt like the classic mode. It does not forward system messages.
-      let system = options.prompt;
-      if (input.context.length) {
-        system += "\n## Context from the application\n";
-        for (const ctx of input.context) system += `${ctx.description}:\n${ctx.value}\n`;
-      }
-      if (
-        input.state !== undefined &&
-        input.state !== null &&
-        !(typeof input.state === "object" && Object.keys(input.state).length === 0)
-      )
-        system += `\n## Application State\nThis is state from the application that you can edit by calling AGUISendStateSnapshot or AGUISendStateDelta.\n\`\`\`json\n${JSON.stringify(input.state, null, 2)}\n\`\`\`\n`;
-      return chat({
-        adapter: adapter(options.model),
-        messages: converted.messages,
-        systemPrompts: system ? [system] : [],
-        tools: [
-          ...converted.tools,
-          ...[...options.tools, ...stateTools].map((tool) =>
-            toolDefinition({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.parameters as SchemaInput,
-            }).server((args) => (tool.execute as (args: unknown) => Promise<unknown>)(args)),
-          ),
-        ],
-        agentLoopStrategy: (state) =>
-          maxIterations(options.maxSteps)(state) && (options.shouldContinue?.() ?? true),
-        abortController,
-      });
-    },
-  });
+  // Each attempt builds its adapter from this, synchronously inside its subscribe.
+  let activeModel = options.model;
+  // A fallback attempt needs its own instance: one BuiltInAgent accepts a single run.
+  const make = () =>
+    new BuiltInAgent({
+      type: "tanstack",
+      factory: ({ input, abortController }) => {
+        const converted = convertInputToTanStackAI(input);
+        // Build the system prompt like the classic mode. It does not forward system messages.
+        let system = options.prompt;
+        if (input.context.length) {
+          system += "\n## Context from the application\n";
+          for (const ctx of input.context) system += `${ctx.description}:\n${ctx.value}\n`;
+        }
+        if (
+          input.state !== undefined &&
+          input.state !== null &&
+          !(typeof input.state === "object" && Object.keys(input.state).length === 0)
+        )
+          system += `\n## Application State\nThis is state from the application that you can edit by calling AGUISendStateSnapshot or AGUISendStateDelta.\n\`\`\`json\n${JSON.stringify(input.state, null, 2)}\n\`\`\`\n`;
+        return chat({
+          adapter: adapter(activeModel),
+          messages: converted.messages,
+          systemPrompts: system ? [system] : [],
+          tools: [
+            ...converted.tools,
+            ...[...options.tools, ...stateTools].map((tool) =>
+              toolDefinition({
+                name: tool.name,
+                description: tool.description,
+                inputSchema: tool.parameters as SchemaInput,
+              }).server((args) => (tool.execute as (args: unknown) => Promise<unknown>)(args)),
+            ),
+          ],
+          agentLoopStrategy: (state) =>
+            maxIterations(options.maxSteps)(state) && (options.shouldContinue?.() ?? true),
+          abortController,
+        });
+      },
+    });
+  const agent = make();
   const run = agent.run.bind(agent);
+  const abort = agent.abortRun.bind(agent);
+  let active: BuiltInAgent | undefined;
+  // Cancelling the returned handle must cancel whichever attempt is running.
+  agent.abortRun = () => (active ? active.abortRun() : abort());
+  const fallbacks = (options.fallbacks ?? []).filter((spec) => spec !== options.model);
   agent.run = (input: RunAgentInput) => {
-    const events = splitTextAtToolCalls(run(input)).pipe(map(textOnlyToolResult));
+    const source = fallbacks.length
+      ? withModelFallback([options.model, ...fallbacks], (spec) => {
+          activeModel = spec;
+          active = make();
+          return active.run(input);
+        })
+      : run(input);
+    const events = splitTextAtToolCalls(source).pipe(map(textOnlyToolResult));
     return options.stepLimitNote
       ? reportStepLimit(events, options.maxSteps, options.stepLimitNote)
       : events;

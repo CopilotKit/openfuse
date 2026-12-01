@@ -257,11 +257,19 @@ if (!text) {
 }
 console.log(`ok: “${text}”`);
 
+// A free pool throttles one model while others answer, so keep the rest of the list
+// the server can retry from when MODEL is rate-limited before it replies.
+const fallbacks = candidates
+  .filter((candidate) => candidate !== modelId)
+  .slice(0, 3)
+  .map(spec);
+
 const settings = isGoogle
   ? [
       ["AGENT_BACKEND", "model"],
       ["MODEL", spec(modelId)],
       ["GOOGLE_API_KEY", key],
+      ...(fallbacks.length ? [["MODEL_FALLBACKS", fallbacks.join(",")]] : []),
     ]
   : [
       ["AGENT_BACKEND", "model"],
@@ -269,6 +277,7 @@ const settings = isGoogle
       ["OPENAI_API_KEY", key],
       ["OPENAI_BASE_URL", provider.baseUrl],
       ["OPENAI_CHAT_COMPLETIONS", "true"],
+      ...(fallbacks.length ? [["MODEL_FALLBACKS", fallbacks.join(",")]] : []),
     ];
 
 const printable = settings.map(

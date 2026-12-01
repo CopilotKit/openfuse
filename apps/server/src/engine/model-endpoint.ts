@@ -43,6 +43,17 @@ export function isModelConnectionFailure(message: string) {
   return connectionFailure.test(message);
 }
 
+/** A throttled shared free pool, not a rejected key: another model may still answer. */
+const rateLimitFailure = /\b429\b|rate.?limit|too many requests|quota exceeded/i;
+
+export function isModelRateLimit(error: unknown) {
+  const status = (error as { status?: unknown; statusCode?: unknown } | null) ?? {};
+  const code = typeof status.status === "number" ? status.status : status.statusCode;
+  if (code === 429) return true;
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return rateLimitFailure.test(message);
+}
+
 export function modelUnreachableMessage(spec = process.env.MODEL ?? "") {
   const endpoint = modelEndpoint(spec);
   const at = endpoint || "the configured model endpoint";

@@ -37,6 +37,8 @@ export interface Config {
   accessKey?: string;
   encryptionKey?: string;
   model?: string;
+  /** Tried in order when the primary model is rate-limited. */
+  modelFallbacks?: string[];
   jevMode?: "off" | "sample" | "live";
   typesafeApiKey?: string;
   jevModel?: string;
@@ -119,6 +121,27 @@ export function accessKeyFromEnv(env: Record<string, string | undefined> = proce
 // writes never re-fire here: they are dispatched outside the model loop through
 // reviewed, idempotency-keyed actions.
 export const MODEL_MAX_RETRIES = 2;
+
+/**
+ * MODEL_FALLBACKS is a comma-separated list of provider/model specs. Blank entries,
+ * repeats of the primary model and duplicates are dropped, so the retry order is exact.
+ */
+export function parseModelFallbacks(
+  raw = process.env.MODEL_FALLBACKS,
+  primary = process.env.MODEL,
+): string[] {
+  const primarySpec = primary?.trim();
+  const seen = new Set(primarySpec ? [primarySpec] : []);
+  const specs: string[] = [];
+  for (const entry of (raw ?? "").split(",")) {
+    const spec = entry.trim();
+    if (!spec || seen.has(spec)) continue;
+    seen.add(spec);
+    specs.push(spec);
+  }
+  return specs;
+}
+
 export function readConfig(): Config {
   const mode = process.env.WORKSPACE_MODE ?? "sample";
   if (mode !== "sample" && mode !== "live")
@@ -160,6 +183,7 @@ export function readConfig(): Config {
     accessKey: accessKeyFromEnv(),
     encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
     model: process.env.MODEL,
+    modelFallbacks: parseModelFallbacks(),
     jevMode,
     typesafeApiKey,
     jevModel: process.env.JEV_MODEL?.trim() || defaultJevModel,

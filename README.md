@@ -178,7 +178,7 @@ EAS needs an Expo account and Apple credentials. The release workflow therefore 
 
 ### GitHub Actions builds
 
-Run **Actions → Release → Run workflow**, or push a `v*` tag. Four jobs build in parallel — the desktop matrix (Ubuntu, Windows, macOS), an Android APK via Gradle, and an iOS `.ipa` via Xcode on a macOS runner — and a final job uploads them as workflow artifacts.
+Run **Actions → Release → Run workflow**, or push a `v*` tag. The desktop matrix (Windows, macOS) and a Linux job for the `.AppImage` and `.deb` build in parallel with an Android APK via Gradle and an iOS `.ipa` via Xcode on a macOS runner, and a final job uploads them as workflow artifacts.
 
 A tag run additionally creates the [GitHub Release](https://github.com/Hamza35779/MyMuse/releases) for that tag and attaches every file built in the run (`.exe`, `.msi`, `.dmg`, `.zip`, `.AppImage`, `.deb`, `.apk`, `.ipa`), so the version becomes downloadable from the Releases page. The last job of a run lists what it published.
 
@@ -293,12 +293,13 @@ For a deployed instance, set the same variables on the host instead of in `.env`
 | Variable | Value |
 | --- | --- |
 | `AGENT_BACKEND` | `model` |
-| `MODEL` | `openai/google/gemma-4-31b-it:free` (OpenRouter) or `google/<model>` (Gemini) |
+| `MODEL` | `openai/recursive/flint-v1.0:free` (OpenRouter) or `google/<model>` (Gemini) |
+| `MODEL_FALLBACKS` | optional, comma-separated: the next free models to try when this one is rate-limited |
 | `OPENAI_API_KEY` | the OpenRouter key, server-side only |
 | `OPENAI_BASE_URL` | `https://openrouter.ai/api/v1` |
 | `OPENAI_CHAT_COMPLETIONS` | `true` |
 
-Gemini needs `GOOGLE_API_KEY` and no base URL. Free tiers are rate limited per day and their model IDs change: `pnpm model:hosted` always picks one that is free right now. `pnpm check:setup` sends one minimal request and reports whether the configured endpoint actually answers.
+Gemini needs `GOOGLE_API_KEY` and no base URL. Free tiers are rate limited per day and their model IDs change: `pnpm model:hosted` always picks one that is free right now, and writes the other free models it found into `MODEL_FALLBACKS`. A shared free pool often answers HTTP 429 for one model while another still works, so when the primary is rate-limited before it has replied the server retries the fallbacks in the order listed and keeps the run going. `pnpm check:setup` sends one minimal request and reports whether the configured endpoint actually answers.
 
 ## Public web search
 

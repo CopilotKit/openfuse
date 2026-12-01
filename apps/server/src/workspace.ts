@@ -398,7 +398,15 @@ export class WorkspaceService {
       return { modelState: "optional" };
     const cached = this.modelProbe;
     if (cached && Date.now() - cached.at < 30_000) return toModelStatus(cached.result);
-    const result = await probeModelEndpoint(this.config.model);
+    let result = await probeModelEndpoint(this.config.model);
+    // A throttled primary is not a broken setup when a configured fallback answers.
+    if (result.state === "limited")
+      for (const spec of this.config.modelFallbacks ?? []) {
+        const fallback = await probeModelEndpoint(spec);
+        if (fallback.state !== "ready") continue;
+        result = { ...fallback, message: `answering on fallback ${spec}` };
+        break;
+      }
     this.modelProbe = { at: Date.now(), result };
     return toModelStatus(result);
   }

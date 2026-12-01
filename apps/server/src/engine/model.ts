@@ -334,6 +334,7 @@ export async function executeModelTask(
   ctx.signal.throwIfAborted();
   const agent = tanstackAgent({
     model: config.model,
+    fallbacks: config.modelFallbacks,
     maxSteps: 16,
     tools,
     shouldContinue: () => outcome === undefined,

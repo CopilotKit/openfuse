@@ -382,6 +382,7 @@ export class ConversationAgent extends AbstractAgent {
     const model = this.config.model ?? "openai/unconfigured";
     const agent = tanstackAgent({
       model,
+      fallbacks: this.config.modelFallbacks,
       // Desktop work takes one step per click or key, each checked on a screenshot.
       maxSteps: this.config.computerProvider === "e2b-desktop" ? 16 : 6,
       stepLimitNote:
