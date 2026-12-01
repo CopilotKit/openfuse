@@ -389,6 +389,7 @@ MyMuse's native client and personal-agent workflows are independent of OpenBot. 
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm test:batched   # one test file per process; use when the parallel runner is killed
 pnpm build:server
 pnpm build:web
 pnpm build:ios
