@@ -1,6 +1,6 @@
 {
   "name": "@mymuse/desktop",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "private": true,
   "description": "MyMuse desktop app for Windows, macOS, and Linux.",
   "author": "CopilotKit",
