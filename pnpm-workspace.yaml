@@ -16,6 +16,21 @@ minimumReleaseAgeExclude:
 
 overrides:
   'image-size': '2.0.4'
+  # Security fixes (Aikido). undici@5 has no patched 5.x release; 6.x keeps the
+  # Agent/fetch API that @ai-sdk/provider-utils@3 uses.
+  'undici@5': '^6.29.2'
+  'undici@6': '^6.29.2'
+  'undici@7': '^7.30.5'
+  'undici@8': '^8.14.1'
+  # e2b pins undici 8 through the npm alias "undici8".
+  'e2b>undici8': 'npm:undici@^8.14.1'
+  'proxy-addr@2': '^2.0.8'
+  'cross-spawn@7': '^7.1.2'
+  'body-parser@2': '^2.4.0'
+  '@langchain/langgraph@1': '~1.4.21'
+  # @langchain/langgraph-sdk 1.12.x needs @langchain/core ^1.3.2.
+  '@langchain/core@1': '~1.5.2'
+  'zod@4': '^4.6.7'
 
 patchedDependencies:
   metro@0.83.3: patches/metro@0.83.3.patch
