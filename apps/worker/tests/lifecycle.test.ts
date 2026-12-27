@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,5 +177,31 @@ test("real worker API preserves fixture downloads and browser storage across pro
         await rm(join("/tmp", `openfuse-downloads-${id}`), { recursive: true, force: true });
       await rm(dataDir, { recursive: true, force: true });
     }
+  }
+});
+
+test("deleted sessions release active slots and saved profiles beyond twenty sessions", {
+  timeout: 90_000,
+}, async () => {
+  const fixture = await createBrowserFixture();
+  const dataDir = await mkdtemp(join(tmpdir(), "openfuse-browser-delete-"));
+  const browser = await createBrowserManager({ dataDir }, fixture.createProxy);
+  try {
+    for (let n = 0; n < 25; n++) {
+      const id = randomUUID();
+      await browser.create(id, `${fixtureOrigin}/page`);
+      assert.equal(browser.list().length, 1);
+      const deleted = await browser.deleteSession(id.toUpperCase());
+      assert.deepEqual(deleted, { id, deleted: true });
+      // Retrying cleanup after a lost receipt is safe.
+      assert.deepEqual(await browser.deleteSession(id), { id, deleted: true });
+      assert.equal(browser.list().length, 0);
+      assert.deepEqual(await readdir(dataDir), []);
+      await assert.rejects(stat(join("/tmp", `openfuse-downloads-${id}`)), { code: "ENOENT" });
+    }
+  } finally {
+    await browser.close();
+    await fixture.close();
+    await rm(dataDir, { recursive: true, force: true });
   }
 });

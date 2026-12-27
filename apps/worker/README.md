@@ -25,6 +25,7 @@ All endpoints except `GET /health` require `Authorization: Bearer <WORKER_TOKEN>
 | POST | `/sessions` | `{ id: UUID, url }` → `Session`, HTTP 201; reopens a saved profile |
 | POST | `/sessions/:id/navigate` | `{ url }` → `Session` |
 | POST | `/sessions/:id/close` | `Session`; retains profile and PDFs |
+| POST | `/sessions/:id/delete` | `{ id, deleted: true }`; closes if active, removes the saved profile and PDFs; idempotent |
 | GET | `/sessions/:id/screenshot` | 1280 × 800 PNG |
 | GET | `/sessions/:id/read` | `{ url, title, text, truncated }`; visible page text capped at 100,000 characters |
 | POST | `/sessions/:id/input` | One input below → `Session` |

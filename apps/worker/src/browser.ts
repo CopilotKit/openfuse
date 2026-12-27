@@ -60,6 +60,8 @@ export async function createBrowserManager(
     if (sessions.has(id)) await readDownloadFailures(join(dataDir, id), true);
   }
   const directory = (id: string) => join(dataDir, validateSessionId(id));
+  const downloadTempDirectory = (id: string) =>
+    join("/tmp", `openfuse-downloads-${validateSessionId(id)}`);
   async function persist(session: Session) {
     const path = join(directory(session.id), "session.json");
     await writeFile(`${path}.tmp`, JSON.stringify(session), { mode: 0o600 });
@@ -174,7 +176,7 @@ export async function createBrowserManager(
       );
     const previous = sessions.get(id);
     const profileDir = join(directory(id), "profile");
-    const tempDirectory = join("/tmp", `openfuse-downloads-${id}`);
+    const tempDirectory = downloadTempDirectory(id);
     await mkdir(profileDir, { recursive: true, mode: 0o700 });
     await mkdir(tempDirectory, { recursive: true, mode: 0o700 });
     let context: BrowserContext;
@@ -302,6 +304,18 @@ export async function createBrowserManager(
       serial("create", () => serial(id, () => createSession(id, url))),
     navigate: (id: string, url: string) => serial(id, () => navigate(id, url)),
     closeSession: (id: string) => serial(id, () => closeSession(id)),
+    deleteSession: (id: string) => {
+      const sessionId = validateSessionId(id);
+      return serial("create", () =>
+        serial(sessionId, async () => {
+          if (running.has(sessionId)) await closeSession(sessionId);
+          await rm(directory(sessionId), { recursive: true, force: true });
+          await rm(downloadTempDirectory(sessionId), { recursive: true, force: true });
+          sessions.delete(sessionId);
+          return { id: sessionId, deleted: true };
+        }),
+      );
+    },
     screenshot: (id: string) =>
       serial(id, () => active(id).page.screenshot({ type: "png", timeout: 10_000 })),
     read: (id: string) =>

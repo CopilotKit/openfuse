@@ -134,8 +134,17 @@ export async function checkBrowserWorker(
       0,
       "restart must not redownload the PDF",
     );
+    assert.equal((await (await api(`/sessions/${id}/delete`, {})).json()).deleted, true);
+    assert.equal((await (await api(`/sessions/${id}/delete`, {})).json()).deleted, true);
+    address = await restart();
+    assert.equal(
+      (await (await api("/sessions")).json()).some(
+        (session: { id: string }) => session.id === id,
+      ),
+      false,
+    );
   } finally {
-    await api(`/sessions/${id}/close`, {}).catch(() => {});
+    await api(`/sessions/${id}/delete`, {}).catch(() => {});
   }
   await requests();
 }
